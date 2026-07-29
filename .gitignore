@@ -1,0 +1,9 @@
+.env
+bin/
+obj/
+.vs/
+.idea/
+*.user
+.DS_Store
+*.log
+.claude/
