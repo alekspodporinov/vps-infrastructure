@@ -1,8 +1,8 @@
 # ExampleEnvironment
 
-.NET 10 minimal API + инфраструктура в Docker Compose:
+A .NET 10 minimal API plus infrastructure in Docker Compose:
 
-| Сервис   | Образ                       | Порт (host → контейнер) | Логин  | Пароль (env)        |
+| Service  | Image                       | Port (host → container) | Login  | Password (env)      |
 |----------|-----------------------------|-------------------------|--------|---------------------|
 | webapi   | build `src/ExampleEnvironment.WebApi`          | 8090 → 8080             | —      | —                   |
 | postgres | `pgvector/pgvector:pg17`    | 3306 → 5432             | `app`  | `POSTGRES_PASSWORD` |
@@ -11,86 +11,86 @@
 | mongodb  | `mongo:8`                   | 27017                   | `root` | `MONGO_PASSWORD`    |
 | seq      | `datalust/seq`              | 8091 → 80 (UI), 5341 (ingest) | `admin` | `SEQ_ADMIN_PASSWORD_HASH` |
 
-Host-порты подобраны так, чтобы не пересекаться с занятыми на VPS
-(80, 443, 5432, 6379–6380, 8000, 8080–8087, 9090 и др.). Порты 3306 (Postgres)
-и 6381 (Redis) переиспользуют открытые в файрволе порты бывшего ConveyClub
-(MySQL и Valkey). Дополнительно на VPS нужно открыть: 5341, 5672, 8090, 8091,
+Host ports are chosen so they don't clash with ports already in use on the VPS
+(80, 443, 5432, 6379–6380, 8000, 8080–8087, 9090 and others). Ports 3306 (Postgres)
+and 6381 (Redis) reuse firewall ports that were already open for a previous project
+(MySQL and Valkey). The VPS also needs these ports open: 5341, 5672, 8090, 8091,
 15672, 27017.
 
-Расширение `vector` в PostgreSQL включается автоматически init-скриптом
-(`infrastructure/postgres/init/01-pgvector.sql`), плагины RabbitMQ
-(`rabbitmq_management`, `rabbitmq_delayed_message_exchange`) — на этапе сборки образа.
+The PostgreSQL `vector` extension is enabled automatically by an init script
+(`infrastructure/postgres/init/01-pgvector.sql`). The RabbitMQ plugins
+(`rabbitmq_management`, `rabbitmq_delayed_message_exchange`) are enabled when the image is built.
 
-## Локальный запуск
+## Running locally
 
 ```bash
-cp .env.example .env   # заполнить пароли (или использовать существующий .env)
+cp .env.example .env   # fill in the passwords (or use an existing .env)
 docker compose up -d --build
 ```
 
 - API: http://localhost:8090 (health: `/health`)
 - RabbitMQ UI: http://localhost:15672 (admin / `RABBITMQ_PASSWORD`)
-- Seq UI: http://localhost:8091 (admin; пароль хранится хэшем — сгенерировать:
+- Seq UI: http://localhost:8091 (admin; the password is stored as a hash, generate it with
   `echo 'pw' | docker run --rm -i datalust/seq config hash` → `SEQ_ADMIN_PASSWORD_HASH`)
 
-## Тестовые роуты
+## Test routes
 
-| Роут | Методы | Хранилище |
+| Route | Methods | Storage |
 |---|---|---|
-| `/redis/cache/{key}` | POST `{"value","ttlSeconds?"}` / GET | Redis через `IDistributedCache` |
-| `/redis/db/{dbIndex}/{key}` | POST `{"value"}` / GET | Redis напрямую (`StackExchange.Redis`), база 0–15 |
-| `/postgres`, `/postgres/{id}` | POST `{"title","content"}` / GET | PostgreSQL, EF Core, таблица `Notes` |
-| `/mongo`, `/mongo/{id}` | POST `{"title","content"}` / GET | MongoDB (`MongoDB.Driver`), коллекция `notes` |
-| `/rabbit/direct` | POST `{"text","delaySeconds?"}` | MassTransit `Send` в очередь `direct-message` — получает один консюмер |
-| `/rabbit/fanout` | POST `{"text","delaySeconds?"}` | MassTransit `Publish` — получают оба broadcast-консюмера (fanout) |
-| `/mediator/echo` | POST `{"text"}` | MassTransit Mediator, in-process request/response без брокера |
+| `/redis/cache/{key}` | POST `{"value","ttlSeconds?"}` / GET | Redis via `IDistributedCache` |
+| `/redis/db/{dbIndex}/{key}` | POST `{"value"}` / GET | Redis directly (`StackExchange.Redis`), database 0–15 |
+| `/postgres`, `/postgres/{id}` | POST `{"title","content"}` / GET | PostgreSQL, EF Core, `Notes` table |
+| `/mongo`, `/mongo/{id}` | POST `{"title","content"}` / GET | MongoDB (`MongoDB.Driver`), `notes` collection |
+| `/rabbit/direct` | POST `{"text","delaySeconds?"}` | MassTransit `Send` to the `direct-message` queue, received by one consumer |
+| `/rabbit/fanout` | POST `{"text","delaySeconds?"}` | MassTransit `Publish`, received by both broadcast consumers (fanout) |
+| `/mediator/echo` | POST `{"text"}` | MassTransit Mediator, in-process request/response without a broker |
 
-`delaySeconds` > 0 включает отложенную доставку через `IMessageScheduler` —
-бэкендом служит плагин `rabbitmq_delayed_message_exchange` (exchange типа
-`x-delayed-message`, задержка хранится в брокере; Quartz/Hangfire не нужны).
+`delaySeconds` > 0 turns on delayed delivery through `IMessageScheduler`.
+It is backed by the `rabbitmq_delayed_message_exchange` plugin (an exchange of type
+`x-delayed-message`; the delay is stored in the broker, so Quartz or Hangfire are not needed).
 MassTransit v8 (Apache 2.0).
 
-Тестовое окружение: при каждом старте приложения все хранилища сбрасываются —
-Postgres `EnsureDeleted`+`EnsureCreated` (+ `CREATE EXTENSION vector`), Mongo
-drop database, Redis FLUSHALL. Миграций EF нет намеренно.
+This is a test environment: every time the app starts, all storage is reset.
+Postgres runs `EnsureDeleted` + `EnsureCreated` (+ `CREATE EXTENSION vector`), Mongo
+drops the database, and Redis runs FLUSHALL. There are no EF migrations on purpose.
 
-## Логирование
+## Logging
 
-WebApi пишет структурированные логи через Serilog (`Serilog.AspNetCore` +
-`Serilog.Sinks.Seq`): консоль + Seq (`Seq__ServerUrl`, в compose уже указывает
-на `http://seq:5341`). Request-логи включены через `UseSerilogRequestLogging()`.
-Пишите через обычный `ILogger<T>` с message-template параметрами — они
-становятся полями в Seq.
+The WebApi writes structured logs with Serilog (`Serilog.AspNetCore` +
+`Serilog.Sinks.Seq`) to the console and to Seq (`Seq__ServerUrl`; in compose it already points
+to `http://seq:5341`). Request logging is enabled with `UseSerilogRequestLogging()`.
+Log through the regular `ILogger<T>` with message-template parameters; they
+become fields in Seq.
 
-Каждое событие обогащается полями `MachineName` (имя хоста/контейнера) и
-`Environment` (из `ASPNETCORE_ENVIRONMENT`) — по ним в Seq можно отличать
-локальные логи от серверных: фильтр `Environment = 'Development'` или
-`MachineName like '...'`. Длительность HTTP-запросов уже пишется полем
-`Elapsed` (мс) — можно фильтровать `Elapsed > 500`.
+Every event is enriched with `MachineName` (host or container name) and
+`Environment` (from `ASPNETCORE_ENVIRONMENT`), so in Seq you can tell
+local logs from server logs with a filter like `Environment = 'Development'` or
+`MachineName like '...'`. HTTP request duration is already logged in the
+`Elapsed` field (ms), so you can filter with `Elapsed > 500`.
 
-## Инфраструктура без API: docker-compose.infra.yml
+## Infrastructure only: docker-compose.infra.yml
 
-Самодостаточный compose только с инфраструктурой (без webapi) — не требует
-build-контекстов и локальных файлов, его можно **вставить в Coolify как
-Docker Compose Empty** (без git-репозитория):
+A self-contained compose file with only the infrastructure (no webapi). It needs no
+build contexts or local files, so you can **paste it into Coolify as an
+empty Docker Compose resource** (without a git repository):
 
-- rabbitmq: community-образ `heidiks/rabbitmq-delayed-message-exchange:4.2.0-management`
-  (rabbitmq 4.2 + плагин уже внутри) вместо сборки из `infrastructure/rabbitmq`;
-- pgvector-init инлайнится через стандартный механизм compose `configs.content`;
-- порты, логины, пароли и volumes — те же, что в основном файле.
+- rabbitmq uses the community image `heidiks/rabbitmq-delayed-message-exchange:4.2.0-management`
+  (RabbitMQ 4.2 with the plugin already included) instead of building from `infrastructure/rabbitmq`;
+- the pgvector init script is inlined with the standard compose `configs.content` mechanism;
+- ports, logins, passwords and volumes are the same as in the main file.
 
-Локальный запуск: `docker compose -f docker-compose.infra.yml up -d`,
-затем webapi из IDE/`dotnet run` (порты инфры — host-порты из таблицы выше).
+To run it locally: `docker compose -f docker-compose.infra.yml up -d`,
+then start the webapi from your IDE or with `dotnet run` (use the infrastructure host ports from the table above).
 
-## Деплой в Coolify
+## Deploying to Coolify
 
-1. Новый проект → Add Resource → **Docker Compose** (репозиторий или paste).
-2. Coolify сам подхватит переменные `POSTGRES_PASSWORD`, `REDIS_PASSWORD`,
-   `RABBITMQ_PASSWORD`, `MONGO_PASSWORD` из compose-файла — задать значения
-   в Environment Variables (`.env` в репозиторий не коммитится).
-3. Deploy — Coolify соберёт образы `webapi` и `rabbitmq` и поднимет весь стек.
-4. Домены: для `webapi` указать порт 8080 (порт контейнера, не host-порт),
-   для RabbitMQ UI — 15672, для Seq UI — 80.
+1. New project → Add Resource → **Docker Compose** (from the repository or pasted).
+2. Coolify picks up the `POSTGRES_PASSWORD`, `REDIS_PASSWORD`,
+   `RABBITMQ_PASSWORD` and `MONGO_PASSWORD` variables from the compose file. Set their values
+   in Environment Variables (`.env` is not committed to the repository).
+3. Deploy. Coolify builds the `webapi` and `rabbitmq` images and starts the whole stack.
+4. Domains: for `webapi` use port 8080 (the container port, not the host port),
+   for the RabbitMQ UI use 15672, and for the Seq UI use 80.
 
-Секции `ports` нужны для локальной разработки; в Coolify внешний доступ
-к HTTP-сервисам идёт через его прокси и назначенные домены.
+The `ports` sections are for local development; in Coolify, external access
+to HTTP services goes through its proxy and the assigned domains.

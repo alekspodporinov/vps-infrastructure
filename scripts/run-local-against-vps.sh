@@ -43,4 +43,4 @@ echo "--- rabbit direct:"; curl -s -X POST $BASE/rabbit/direct -H 'Content-Type:
 echo "--- rabbit fanout delayed 3s:"; curl -s -X POST $BASE/rabbit/fanout -H 'Content-Type: application/json' -d '{"text":"vps fanout","delaySeconds":3}'; echo
 echo "--- mediator:";      curl -s -X POST $BASE/mediator/echo -H 'Content-Type: application/json' -d '{"text":"vps mediator"}'; echo
 sleep 6
-echo "--- consumers (из лога):"; grep -E "consumer .*received" "$LOG" | tail -4
+echo "--- consumers (from log):"; grep -E "consumer .*received" "$LOG" | tail -4
